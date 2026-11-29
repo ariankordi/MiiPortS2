@@ -120,7 +120,70 @@ class FocusHeader : public brls::Header {
         }
 };
 
+/**
+ * @brief (Re)builds the Mii image rows: removes every view from first_row onward, then
+ * re-reads the image DB and adds one row per image, newest first.
+ * borealis lists can only append, so a new image is shown by rebuilding these rows.
+ * "Newest first" is reverse DB index order: the attribute has no timestamp, and the
+ * applet appends new images at the end (an image replaced in place keeps its index).
+ */
+void populateMiiImageRows(brls::List* list, size_t first_row) {
+    // Remove from the end so indices of the rows still to remove don't shift.
+    for(size_t i = list->getViewsCount(); i > first_row; i--) {
+        list->removeView(i - 1);
+    }
+
+    std::vector<MiiImage> images;
+    Result res = loadAllMiiImages(&images);
+    if(R_FAILED(res)) {
+        std::stringstream ss;
+        ss << "Could not read the Mii image database: 0x" << std::hex << res;
+        list->addView(new brls::Label(brls::LabelStyle::REGULAR, ss.str(), true));
+        return;
+    }
+    if(images.empty()) {
+        list->addView(new brls::Label(brls::LabelStyle::REGULAR, "No Mii images yet.", true));
+        return;
+    }
+    for(auto it = images.rbegin(); it != images.rend(); ++it) {
+        const MiiImage& image = *it;
+        std::stringstream sublabel;
+        sublabel << "Expression " << (int)image.attr.expression << ", pose " << (int)image.attr.pose;
+        brls::ListItem* imageItem = new brls::ListItem(nicknameToUtf8(image.attr.nickname), "", sublabel.str());
+        imageItem->setThumbnailRGBA(image.pixels(), cMiiImageWidth, cMiiImageHeight);
+        imageItem->getClickEvent()->subscribe([image](brls::View* view) {
+            saveMiiImageBmpWithNotify(image);
+        });
+        imageItem->updateActionHint(brls::Key::A, "Save as BMP");
+        imageItem->registerAction("Preview", brls::Key::Y, [image] {
+            showMiiImagePopup(image);
+            return true;
+        });
+        list->addView(imageItem);
+    }
+}
+
 const std::string TITLE = "MiiPort";
+
+#ifdef __SWITCH2__
+// Switch 2 screen size, handheld and docked alike.
+constexpr int SWITCH2_WIDTH  = 1920;
+constexpr int SWITCH2_HEIGHT = 1080;
+
+/// Keeps the window at 1080p on Switch 2.
+/// The switch-glfw portlib assumes handheld is 720p (Switch 1) and requests a
+/// 1280x720 window whenever the operation mode changes. OunceVK ignores the
+/// matching crop and presents the whole 1080p buffer, so the UI would shrink
+/// into a corner. Undoing the request here makes borealis rescale (its
+/// framebuffer callback derives the scale from the window width).
+/// Approach found in NX-torrent-player's borealis patch (shodowlo/NX-torrent-player,
+/// library/borealis/library/lib/platforms/glfw/glfw_video.cpp); reimplemented
+/// here as a size callback so that borealis itself stays unmodified.
+static void forceFullHdWindow(GLFWwindow* window, int width, int height) {
+    if (width != SWITCH2_WIDTH || height != SWITCH2_HEIGHT)
+        glfwSetWindowSize(window, SWITCH2_WIDTH, SWITCH2_HEIGHT);
+}
+#endif
 
 int main(int argc, char* argv[]) {
     brls::Logger::setLogLevel(brls::LogLevel::INFO);
@@ -141,6 +204,14 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
 
+#ifdef __SWITCH2__
+    // borealis keeps its window private, but GLFW exposes the current context.
+    if (GLFWwindow* window = glfwGetCurrentContext()) {
+        glfwSetWindowSizeCallback(window, forceFullHdWindow);
+        forceFullHdWindow(window, 0, 0);
+    }
+#endif
+
     brls::TabFrame* rootFrame = new brls::TabFrame();
     rootFrame->setTitle(TITLE);
     rootFrame->setIcon(BOREALIS_ASSET("icon/MiiPort.png"));
@@ -153,7 +224,7 @@ int main(int argc, char* argv[]) {
     "Supports importing the NFIF, charinfo, coredata and storedata formats.\n"
     "Exports full DBs in NFIF and individual characters in charinfo.\n"
     "Can also import jpeg images of Mii QR codes and generate new QR codes.\n"
-    "The Images tab has the Mii editor render a Mii image and saves it to \"sd:/MiiPort/images/\" as a lossless 256x256 BMP with transparency."
+    "The Images tab has the Mii editor render a Mii image and saves it to \"sd:/MiiPort/images/\" as a lossless BMP with transparency (256x256, or 512x512 on Switch 2)."
     , true));
 
     aboutList->addView(new FocusHeader("How to use", false));
@@ -268,61 +339,24 @@ int main(int argc, char* argv[]) {
     // Images tab: the MiiEdit applet (AppendMiiImage mode) renders a Mii into the
     // system Mii image DB, and these items read it back and save it as BMP.
     brls::List* imageList = new brls::List();
-    // The image made by the last "Create" press, shared with the "Save" item.
-    // An empty bmp_file means nothing has been created yet.
-    auto lastImage = std::make_shared<MiiImage>();
 
     brls::ListItem* createImageItem = new brls::ListItem("Create Mii image", "Opens the Mii editor to pick a Mii, expression and pose.");
-    createImageItem->getClickEvent()->subscribe([lastImage](brls::View* view) {
+    imageList->addView(createImageItem);
+    imageList->addView(new brls::Label(brls::LabelStyle::REGULAR, "Images in the database, newest first", false));
+    // Everything from here down is image rows, rebuilt whenever an image is created.
+    const size_t firstImageRow = imageList->getViewsCount();
+    populateMiiImageRows(imageList, firstImageRow);
+
+    createImageItem->getClickEvent()->subscribe([imageList, firstImageRow](brls::View* view) {
         MiiImage image;
         Result res = createMiiImage(&image);
         if(R_FAILED(res)) {
             errorNotify(res);
             return;
         }
-        *lastImage = image;
+        populateMiiImageRows(imageList, firstImageRow);
         showMiiImagePopup(image);
     });
-    imageList->addView(createImageItem);
-
-    brls::ListItem* saveImageItem = new brls::ListItem("Save last image as BMP");
-    saveImageItem->getClickEvent()->subscribe([lastImage](brls::View* view) {
-        if(!lastImage->bmp_file) {
-            errorNotify(MII_IMAGE_NONE_YET);
-            return;
-        }
-        saveMiiImageBmpWithNotify(*lastImage);
-    });
-    imageList->addView(saveImageItem);
-
-    // Images already in the DB when MiiPort started.
-    imageList->addView(new brls::Label(brls::LabelStyle::REGULAR, "Images in the database (A: save, Y: preview)", false));
-    {
-        std::vector<MiiImage> images;
-        Result res = loadAllMiiImages(&images);
-        if(R_FAILED(res)) {
-            std::stringstream ss;
-            ss << "Could not read the Mii image database: 0x" << std::hex << res;
-            imageList->addView(new brls::Label(brls::LabelStyle::REGULAR, ss.str(), true));
-        }
-        else if(images.empty()) {
-            imageList->addView(new brls::Label(brls::LabelStyle::REGULAR, "No Mii images yet.", true));
-        }
-        for(const MiiImage& image : images) {
-            std::stringstream sublabel;
-            sublabel << "Expression " << (int)image.attr.expression << ", pose " << (int)image.attr.pose;
-            brls::ListItem* imageItem = new brls::ListItem(nicknameToUtf8(image.attr.nickname), "", sublabel.str());
-            imageItem->setThumbnailRGBA(image.pixels(), cMiiImageWidth, cMiiImageHeight);
-            imageItem->getClickEvent()->subscribe([image](brls::View* view) {
-                saveMiiImageBmpWithNotify(image);
-            });
-            imageItem->registerAction("Preview", brls::Key::Y, [image] {
-                showMiiImagePopup(image);
-                return true;
-            });
-            imageList->addView(imageItem);
-        }
-    }
 
     rootFrame->addTab("Import", fileList);
     rootFrame->addTab("Export", exportList);

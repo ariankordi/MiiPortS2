@@ -73,10 +73,6 @@ void errorNotify(Result res, std::string success_message = "Imported!") {
             brls::Application::notify("qrkey.txt not found.\nSee \"About\" tab.");
             break;
         }
-        case MII_IMAGE_NONE_YET: {
-            brls::Application::notify("Create a Mii image first");
-            break;
-        }
         case FILE_WRITE_FAIL: {
             brls::Application::notify("Could not write file");
             break;
@@ -530,12 +526,38 @@ void saveMiiImageBmpWithNotify(const MiiImage& image) {
     errorNotify(res, "Saved " + path.filename().string());
 }
 
-/// Shows the image full size in a popup.
+/**
+ * @brief An image that can take focus, so actions registered on it show in the hint bar.
+ * borealis only lists hints for the focused view and its parents, and a plain Image
+ * is never focused. Like FocusHeader in main.cpp, it skips the highlight animation.
+ */
+class FocusImage : public brls::Image {
+    public:
+        brls::View* getDefaultFocus() override {
+            return this;
+        }
+
+        // Same as View::onFocusGained minus the highlight animation.
+        void onFocusGained() override {
+            this->focused = true;
+            this->focusEvent.fire(this);
+            if (this->hasParent())
+                this->getParent()->onChildFocusGained(this);
+        }
+};
+
+/// Shows the image in a popup, with A to save it as BMP.
 void showMiiImagePopup(const MiiImage& image) {
-    brls::Image* preview = new brls::Image;
-    preview->setScaleType(brls::ImageScaleType::NO_RESIZE);
+    FocusImage* preview = new FocusImage;
+    // FIT, because the Switch 2 image (512x512) is taller than the popup's content area.
+    preview->setScaleType(brls::ImageScaleType::FIT);
     // borealis uploads the pixels to a texture immediately, so the buffer need not outlive this.
     preview->setImageRGBA(image.pixels(), cMiiImageWidth, cMiiImageHeight);
+    // The lambda keeps its own reference to the shared pixel buffer.
+    preview->registerAction("Save as BMP", brls::Key::A, [image] {
+        saveMiiImageBmpWithNotify(image);
+        return true;
+    });
     brls::AppletFrame* frame = new brls::AppletFrame(0, 0);
     frame->setContentView(preview);
     brls::PopupFrame::open("Mii image", frame, "", nicknameToUtf8(image.attr.nickname));
