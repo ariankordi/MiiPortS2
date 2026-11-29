@@ -15,19 +15,22 @@ groups=('switch-portlibs')
 build() {
   cd quirc-$pkgver
   
-  source $DEVKITPRO/switchvars.sh
+  # Fall back to the default install path, since makepkg may not inherit DEVKITPRO.
+  source ${DEVKITPRO:-/opt/devkitpro}/switchvars.sh
   
   make CC=${TOOL_PREFIX}gcc PREFIX=${PORTLIBS_PREFIX} libquirc.so libquirc.a
 }
 
 package() {
   cd quirc-$pkgver
-  
-  source /opt/devkitpro/switchvars.sh
 
-  install -Dm 0644 -t $pkgdir${PORTLIBS_PREFIX}/include lib/quirc.h
-  install -Dm 0644 -t $pkgdir${PORTLIBS_PREFIX}/lib libquirc.a
+  source ${DEVKITPRO:-/opt/devkitpro}/switchvars.sh
 
-  install -d "$pkgdir"/opt/devkitpro/portlibs/switch/licenses/$pkgname
-  install LICENSE "$pkgdir"/opt/devkitpro/portlibs/switch/licenses/$pkgname/LICENSE
+  # Create directories explicitly and install file-by-file, because macOS's BSD
+  # install(1) lacks GNU's "-D ... -t <dir>" form.
+  install -d "$pkgdir${PORTLIBS_PREFIX}/include" "$pkgdir${PORTLIBS_PREFIX}/lib" \
+    "$pkgdir${PORTLIBS_PREFIX}/licenses/$pkgname"
+  install -m 0644 lib/quirc.h "$pkgdir${PORTLIBS_PREFIX}/include/"
+  install -m 0644 libquirc.a "$pkgdir${PORTLIBS_PREFIX}/lib/"
+  install -m 0644 LICENSE "$pkgdir${PORTLIBS_PREFIX}/licenses/$pkgname/LICENSE"
 }
