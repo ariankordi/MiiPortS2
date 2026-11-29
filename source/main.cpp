@@ -232,6 +232,7 @@ int main(int argc, char* argv[]) {
     "Place Mii files in \"sd:/MiiPort/miis/\".\n"
     "Give files a file extension that corresponds to their format i.e. \".charinfo\" or \".jpg\".\n"
     "Currently exports to \"sd:/MiiPort/miis/exportedDB.NFIF\" and \"sd:/MiiPort/miis/[name].charinfo\" or \"sd:/MiiPort/miis/[Mii ID].charinfo\" if the name can not be used. This will overwrite an existing file.\n"
+    "Mii QR codes can be saved as JPEG with A while viewing them, to \"sd:/MiiPort/miis/[name or Mii ID]_MiiPort_QR.jpg\". These can be imported again.\n"
     "For cordata files, a Mii ID can be specified in hexadecimal in the file name, otherwise a random one will be used.\n"
     "For example \"7C118DA34ADB46CB8FFC083BD00DC111.coredata\"\n"
     , true));
@@ -242,7 +243,7 @@ int main(int argc, char* argv[]) {
     "This requires system firmware 23.0.0 or later.\n"
     , true));
 
-    const fs::path import_path = "/MiiPort/miis";
+    const fs::path import_path = cMiiFilesPath;
 
     FocusList* fileList = new FocusList(true);
 
@@ -309,6 +310,8 @@ int main(int argc, char* argv[]) {
                 else {
                     export_path = import_path / getHexStr(&miis[i].create_id) += ".charinfo";
                 }
+                // Taken before export_path is moved into the click handler below.
+                std::string file_stem = export_path.stem().string();
                 // todo: face icon for each Mii?
                 brls::ListItem* miiItem = new brls::ListItem(utf8_name, "",getHexStr(&miis[i].create_id));
                 miiItem->getClickEvent()->subscribe(
@@ -318,14 +321,14 @@ int main(int argc, char* argv[]) {
                     writeToFile(export_path.c_str(), &mii);
                     brls::Application::notify("Exported!");
                 });
-                miiItem->registerAction("Show Mii QR", brls::Key::Y, [mii{miis[i]}, name{utf8_name}] {
+                miiItem->registerAction("Show Mii QR", brls::Key::Y, [mii{miis[i]}, name{utf8_name}, file_stem] {
                     // The Mii service wraps StoreData, so rebuild one from the CharInfo.
                     coreData core_data{};
                     MiiCreateId create_id;
                     storeData store_data{};
                     charInfoToCoreData(&mii, &core_data, &create_id);
                     coreDataToStoreData(&core_data, &create_id, &store_data);
-                    Result res = showQrPopup(&store_data, name);
+                    Result res = showQrPopup(&store_data, name, file_stem);
                     if(R_FAILED(res)) {
                         errorNotify(res);
                     }

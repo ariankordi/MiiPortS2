@@ -289,16 +289,59 @@ Result miiDbAddOrReplaceCharInfoFromFile(const char* file_path) {
     return addOrReplaceStoreDataWithPrompt(&new_data);
 }
 
-Result showQrPopup(const storeData* data, std::string name) {
+/// Where Mii files are imported from and exported to.
+const fs::path cMiiFilesPath = "/MiiPort/miis";
+
+/// Added to the file name of QR images saved by this app, so they are recognizable among imported files.
+constexpr const char* cQrFileSuffix = "_MiiPort_QR.jpg";
+
+/// Saves the QR code as a JPEG in cMiiFilesPath, named "<file_stem>_MiiPort_QR.jpg", and reports the result.
+void saveQrJpegWithNotify(const u32* rgba, int width, const std::string& file_stem) {
+    std::error_code ec;
+    fs::create_directories(cMiiFilesPath, ec);
+    const fs::path path = cMiiFilesPath / (file_stem + cQrFileSuffix);
+    const std::vector<u8> jpeg = encodeQrJpeg(rgba, width);
+    const bool saved = !jpeg.empty() && writeBufferToFile(path.c_str(), jpeg.data(), jpeg.size());
+    errorNotify(saved ? 0 : FILE_WRITE_FAIL, "Saved " + path.filename().string());
+}
+
+/**
+ * @brief An image that can take focus, so actions registered on it show in the hint bar.
+ * borealis only lists hints for the focused view and its parents, and a plain Image
+ * is never focused. Like FocusHeader in main.cpp, it skips the highlight animation.
+ */
+class FocusImage : public brls::Image {
+    public:
+        brls::View* getDefaultFocus() override {
+            return this;
+        }
+
+        // Same as View::onFocusGained minus the highlight animation.
+        void onFocusGained() override {
+            this->focused = true;
+            this->focusEvent.fire(this);
+            if (this->hasParent())
+                this->getParent()->onChildFocusGained(this);
+        }
+};
+
+/// Shows the Mii's QR code, with A to save it as JPEG. file_stem names the saved file.
+Result showQrPopup(const storeData* data, std::string name, std::string file_stem) {
     int qr_width = 0;
-    std::unique_ptr<u32[]> qr_RGBA;
-    Result res = generateMiiQr(data, 8, &qr_width, qr_RGBA);
+    std::unique_ptr<u32[]> qr_unique;
+    Result res = generateMiiQr(data, 8, &qr_width, qr_unique);
     if(R_FAILED(res)) {
         return res;
     }
-    brls::Image *qr_image = new brls::Image;
+    // Shared so the save action can keep the pixels after this function returns.
+    const std::shared_ptr<u32[]> qr_RGBA = std::move(qr_unique);
+    FocusImage* qr_image = new FocusImage;
     qr_image->setScaleType(brls::ImageScaleType::NO_RESIZE);
     qr_image->setImageRGBA((u8*)qr_RGBA.get(), qr_width, qr_width);
+    qr_image->registerAction("Save as JPEG", brls::Key::A, [qr_RGBA, qr_width, file_stem{std::move(file_stem)}] {
+        saveQrJpegWithNotify(qr_RGBA.get(), qr_width, file_stem);
+        return true;
+    });
     brls::AppletFrame* frame = new brls::AppletFrame(0,0);
     frame->setContentView(qr_image);
     brls::PopupFrame::open("QR Code", frame, "", name);
@@ -515,26 +558,6 @@ void saveMiiImagePngWithNotify(const MiiImage& image) {
     Result res = saveMiiImagePng(image, &path);
     errorNotify(res, "Saved " + path.filename().string());
 }
-
-/**
- * @brief An image that can take focus, so actions registered on it show in the hint bar.
- * borealis only lists hints for the focused view and its parents, and a plain Image
- * is never focused. Like FocusHeader in main.cpp, it skips the highlight animation.
- */
-class FocusImage : public brls::Image {
-    public:
-        brls::View* getDefaultFocus() override {
-            return this;
-        }
-
-        // Same as View::onFocusGained minus the highlight animation.
-        void onFocusGained() override {
-            this->focused = true;
-            this->focusEvent.fire(this);
-            if (this->hasParent())
-                this->getParent()->onChildFocusGained(this);
-        }
-};
 
 /// Shows the image in a popup, with A to save it as PNG.
 void showMiiImagePopup(const MiiImage& image) {

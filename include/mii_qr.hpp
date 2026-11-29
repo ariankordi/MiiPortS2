@@ -112,6 +112,41 @@ Result parseMiiQr(const char* path, storeData* out_mii) {
     return 0;
 }
 
+/**
+ * @brief Encodes a QR code image as a grayscale JPEG, which importMiiQr accepts again.
+ * QR codes are black and white, so only one channel is kept (TJSAMP_GRAY). JPEG always
+ * quantizes, so quality 100 is as close to uncompressed as it gets; the ringing around
+ * module edges is far below what quirc tolerates.
+ * @param rgba Square image of width*width pixels, as made by generateQrRGBA.
+ * @return The JPEG file, or empty on failure.
+ */
+std::vector<u8> encodeQrJpeg(const u32* rgba, int width) {
+    constexpr int cJpegQuality = 100;
+    const size_t pixel_count = static_cast<size_t>(width) * width;
+    // Black is 0xFF000000 and white 0xFFFFFFFF (little-endian RGBA), so any color byte is the gray level.
+    std::vector<u8> gray(pixel_count);
+    for(size_t i = 0; i < pixel_count; i++) {
+        gray[i] = static_cast<u8>(rgba[i] & 0xFF);
+    }
+
+    tjhandle handle = tjInitCompress();
+    if(!handle) {
+        return {};
+    }
+    const auto handle_guard = sg::make_scope_guard([handle]() { tjDestroy(handle); });
+
+    // TJFLAG_NOREALLOC makes turbojpeg write into our buffer, sized for the worst case.
+    std::vector<u8> jpeg(tjBufSize(width, width, TJSAMP_GRAY));
+    u8* jpeg_ptr = jpeg.data();
+    unsigned long jpeg_size = jpeg.size();
+    if(tjCompress2(handle, gray.data(), width, 0, width, TJPF_GRAY, &jpeg_ptr, &jpeg_size,
+        TJSAMP_GRAY, cJpegQuality, TJFLAG_NOREALLOC | TJFLAG_ACCURATEDCT) != 0) {
+        return {};
+    }
+    jpeg.resize(jpeg_size);
+    return jpeg;
+}
+
 std::unique_ptr<u32[]> generateQrRGBA(u8 *data, size_t data_size, u32 scale, int* out_width) {
     using qrcodegen::QrCode;
     std::vector<u8> data_vec(data, data+data_size);
