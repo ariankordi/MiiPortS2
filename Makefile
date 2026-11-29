@@ -70,7 +70,7 @@ endif
 # Pinned so the Switch 2 NRO shows the same name in the homebrew menu; it
 # would otherwise default to the TARGET name.
 APP_TITLE	:=	MiiPort
-SOURCES		:=	source
+SOURCES		:=	source libs/TegraBlockLinear
 DATA		:=	data
 ICON		:=	resources/icon/MiiPortTitle.jpg
 INCLUDES	:=	include

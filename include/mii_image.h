@@ -9,7 +9,13 @@
  * (https://switchbrew.org/wiki/Shared_Database_services#miiimg). They were
  * cross-checked against the nn::mii::ImageDatabase client from 22.2.10
  * (the IImageDatabaseService proxy vtable, and ImageDatabase::GetAttribute's copy-out).
- * Image dimensions come from ImageDatabase::ImageWidth/ImageSize in 19.3.16.
+ * Image dimensions: 256x256 on Switch 1 (ImageDatabase::ImageWidth/ImageSize in 19.3.16), and
+ * 512x512 on Switch 2 (the same constants in 22.2.10).
+ *
+ * Pixel layout: the service hands back the GPU texture as stored, which is block-linear
+ * RGBA8, not linear. On Switch 2 that was confirmed from real exports, which decode cleanly
+ * with the Ounce GOB layout and the standard block height (16). Switch 1 is assumed to be the
+ * same with the Tegra X1 GOB layout, but that has not been checked against a real image.
  *
  * Why not libnx's own switch/services/miiimg.h: its miiimgInitialize sends
  * Initialize with enableFormat = 1 (verified by disassembling libounce's miiimg.o),
@@ -19,9 +25,18 @@
 #pragma once
 #include <switch.h>
 
-constexpr int cMiiImageWidth = 256;  ///< ImageDatabase::ImageWidth.
-constexpr int cMiiImageHeight = 256; ///< ImageDatabase::ImageHeight.
-constexpr size_t cMiiImageSize = cMiiImageWidth * cMiiImageHeight * 4; ///< RGBA8, top-down rows.
+#if defined(__SWITCH2__)
+constexpr int cMiiImageWidth = 512;       ///< ImageDatabase::ImageWidth on Switch 2.
+constexpr bool cMiiImageOunceGob = true;  ///< Switch 2 (Ounce) GOB-internal layout.
+#else
+constexpr int cMiiImageWidth = 256;       ///< ImageDatabase::ImageWidth on Switch 1.
+constexpr bool cMiiImageOunceGob = false; ///< Tegra X1 GOB-internal layout.
+#endif
+constexpr int cMiiImageHeight = cMiiImageWidth; ///< ImageDatabase::ImageHeight.
+constexpr int cMiiImageBytesPerPixel = 4;       ///< RGBA8.
+/// Bytes per image, both as stored (block-linear) and once deswizzled (linear, top-down).
+/// The two are equal because the width is a multiple of a GOB and the height a multiple of a block.
+constexpr size_t cMiiImageSize = cMiiImageWidth * cMiiImageHeight * cMiiImageBytesPerPixel;
 constexpr int cMiiImageMaxCount = 9; ///< ImageDatabase::MaxCount.
 
 /// Wire layout of nn::mii::ImageAttribute as returned by GetAttribute (cmd 14).

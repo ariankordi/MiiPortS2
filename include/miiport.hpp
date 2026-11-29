@@ -12,6 +12,7 @@ namespace fs = std::filesystem;
 #include "errors.h"
 #include "mii_image.h"
 #include "bmp_writer.hpp"
+#include "TegraBlockLinear/TegraBlockLinear.hpp"
 
 void errorCodeNotify(Result res) {
     std::stringstream ss;
@@ -392,11 +393,19 @@ Result loadMiiImageAt(Service* srv, s32 index, MiiImage* out) {
     Result res = miiImageDbGetAttribute(srv, index, &image.attr);
     if(R_FAILED(res)) return res;
 
-    // Header at the front, pixels straight into the tail: no second copy.
+    // The service returns the block-linear texture as stored, so it lands in a
+    // temporary buffer and is deswizzled into the tail, behind the BMP header.
+    std::unique_ptr<u8[]> swizzled(new u8[cMiiImageSize]);
+    res = miiImageDbLoadImage(srv, &image.attr.id, swizzled.get());
+    if(R_FAILED(res)) return res;
+
     image.bmp_file.reset(new u8[MiiImage::cFileSize]);
     writeBmpHeader(cMiiImageWidth, cMiiImageHeight, image.bmp_file.get(), MiiImage::cFileSize);
-    res = miiImageDbLoadImage(srv, &image.attr.id, image.bmp_file.get() + cBmpHeaderSize);
-    if(R_FAILED(res)) return res;
+    // One RGBA8 pixel per "block", since the format is uncompressed.
+    const int block_height = TegraBlockLinear::blockHeightFromSurfaceHeight(cMiiImageHeight);
+    TegraBlockLinear::deswizzle(swizzled.get(), 0, cMiiImageWidth, cMiiImageHeight,
+        cMiiImageBytesPerPixel, block_height, cMiiImageOunceGob,
+        image.bmp_file.get(), cBmpHeaderSize);
 
     *out = std::move(image);
     return 0;
