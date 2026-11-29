@@ -57,6 +57,10 @@ void errorNotify(Result res, std::string success_message = "Imported!") {
             brls::Application::notify("QR decoding failed");
             break;
         }
+        case UNSUPPORTED_FIRMWARE: {
+            brls::Application::notify("Mii QR codes need\nfirmware 23.0.0 or later");
+            break;
+        }
         case JPEG_DECODE_FAIL: {
             brls::Application::notify("Jpeg decoding failed");
             break;

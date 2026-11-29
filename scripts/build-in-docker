@@ -6,7 +6,7 @@ HOST_UID=${HOST_UID:-$(id -u)}
 HOST_GID=${HOST_GID:-$(id -g)}
 HOST_USER=${HOST_USER:-builder}
 HOST_HOME=${HOST_HOME:-/tmp/docker-${HOST_USER}}
-SWITCH_PKGS=${SWITCH_PKGS:-"switch-libjpeg-turbo switch-mbedtls"}
+SWITCH_PKGS=${SWITCH_PKGS:-"switch-libjpeg-turbo"}
 QUIRC_VERSION=${QUIRC_VERSION:-1.1}
 
 if [[ -t 1 ]]; then

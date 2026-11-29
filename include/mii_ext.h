@@ -301,6 +301,14 @@ Result miiDatabaseGetIndex(MiiDatabase *db, int idx, charInfo* out) {
 /// This is the 112-byte classic block followed by the 32-byte extension.
 const size_t WRAPPED_STORE_DATA_SIZE = 0x90;
 
+/// Returns whether the system Mii service can be expected to have the QR wrap and unwrap commands.
+/// They were added in firmware 23.0.0 on both consoles.
+/// hosversionGet() is the real system version on both: the loader provides it, or the runtime reads
+/// it with set:sys at startup. It only reads 20.0.0 on Switch 2 as a fallback if both of those fail.
+inline bool miiQrCommandsSupported() {
+    return hosversionAtLeast(23, 0, 0);
+}
+
 /// Wraps (encrypts) a StoreData into the 0x90-byte Mii QR payload.
 /// Uses IDatabaseService command 27, which only exists on firmware 23.0.0 and later.
 /// Fails for special Miis.

@@ -24,6 +24,9 @@ Result unwrapMiiQrPayload(const u8* payload, size_t payload_size, storeData* out
     if(payload_size != CLASSIC_QR_PAYLOAD_SIZE && payload_size != WRAPPED_STORE_DATA_SIZE) {
         return QR_DECODE_FAIL;
     }
+    if(!miiQrCommandsSupported()) {
+        return UNSUPPORTED_FIRMWARE;
+    }
     u8 wrapped[WRAPPED_STORE_DATA_SIZE] = {0};
     memcpy(wrapped, payload, payload_size);
 
@@ -146,6 +149,9 @@ std::unique_ptr<u32[]> generateQrRGBA(u8 *data, size_t data_size, u32 scale, int
 }
 
 Result generateMiiQr(const storeData* in, u32 scale, int* out_width, std::unique_ptr<u32[]> &out) {
+    if(!miiQrCommandsSupported()) {
+        return UNSUPPORTED_FIRMWARE;
+    }
     u8 wrapped[WRAPPED_STORE_DATA_SIZE];
     MiiDatabase db;
     Result ret = miiOpenDatabase(&db, MiiSpecialKeyCode_Special);
