@@ -5,3 +5,5 @@ build/*
 build-switch2/*
 libs/quirc/*
 !libs/quirc/PKGBUILD
+scratch/
+

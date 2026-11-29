@@ -10,6 +10,8 @@ namespace fs = std::filesystem;
 #include "convert_mii.h"
 #include "mii_qr.hpp"
 #include "errors.h"
+#include "mii_image.h"
+#include "bmp_writer.hpp"
 
 void errorCodeNotify(Result res) {
     std::stringstream ss;
@@ -68,6 +70,23 @@ void errorNotify(Result res, std::string success_message = "Imported!") {
         }
         case MISSING_KEY_FILE: {
             brls::Application::notify("qrkey.txt not found.\nSee \"About\" tab.");
+            break;
+        }
+        case MII_IMAGE_NONE_YET: {
+            brls::Application::notify("Create a Mii image first");
+            break;
+        }
+        case FILE_WRITE_FAIL: {
+            brls::Application::notify("Could not write file");
+            break;
+        }
+        // What libnx's miiLa* functions return when the user backs out of the applet.
+        case MAKERESULT(Module_Libnx, LibnxError_LibAppletBadExit): {
+            brls::Application::notify("Cancelled");
+            break;
+        }
+        case APPLET_UNAVAILABLE: {
+            brls::Application::notify("Mii applet needs title takeover\n(launch via a game, hold R)");
             break;
         }
         default: {
@@ -333,4 +352,182 @@ Result importMiiFile(fs::path file_path) {
         return UNSUPPORTED_EXT;
     }
     return res;
+}
+
+// ---------------------------------------------------------------------------
+// Mii image mode: the MiiEdit applet renders images into the Mii image DB
+// ("miiimg"), and these helpers read them back and save them as BMP.
+// ---------------------------------------------------------------------------
+
+/// One image from the Mii image database, held as a complete BMP file in memory.
+struct MiiImage {
+    /// BMP header followed by the RGBA8 pixels LoadImage wrote into the tail.
+    static constexpr size_t cFileSize = cBmpHeaderSize + cMiiImageSize;
+
+    MiiImageAttribute attr{};       ///< Which Mii, expression and pose this is.
+    std::shared_ptr<u8[]> bmp_file; ///< cFileSize bytes; shared so UI lambdas can capture it cheaply.
+
+    /// The raw top-down RGBA8 pixels, for display.
+    const u8* pixels() const { return bmp_file.get() + cBmpHeaderSize; }
+};
+
+/// Where saved images go.
+const fs::path cMiiImageExportPath = "/MiiPort/images";
+
+/// Opens a private miiimg session and loads the DB header. Close it with miiImageDbClose.
+Result openMiiImageDb(Service* srv) {
+    Result res = miiImageDbOpen(srv);
+    if(R_FAILED(res)) return res;
+    u8 db_result = 0;
+    res = miiImageDbInitialize(srv, &db_result);
+    // Reload so images the applet added in its own process are visible here.
+    if(R_SUCCEEDED(res)) res = miiImageDbReload(srv);
+    if(R_FAILED(res)) miiImageDbClose(srv);
+    return res;
+}
+
+/// Reads the image at index. out is only written on success.
+Result loadMiiImageAt(Service* srv, s32 index, MiiImage* out) {
+    MiiImage image;
+    Result res = miiImageDbGetAttribute(srv, index, &image.attr);
+    if(R_FAILED(res)) return res;
+
+    // Header at the front, pixels straight into the tail: no second copy.
+    image.bmp_file.reset(new u8[MiiImage::cFileSize]);
+    writeBmpHeader(cMiiImageWidth, cMiiImageHeight, image.bmp_file.get(), MiiImage::cFileSize);
+    res = miiImageDbLoadImage(srv, &image.attr.id, image.bmp_file.get() + cBmpHeaderSize);
+    if(R_FAILED(res)) return res;
+
+    *out = std::move(image);
+    return 0;
+}
+
+/// Reads every image in the DB. out_images is only replaced on success.
+Result loadAllMiiImages(std::vector<MiiImage>* out_images) {
+    Service srv;
+    Result res = openMiiImageDb(&srv);
+    if(R_FAILED(res)) return res;
+
+    s32 count = 0;
+    res = miiImageDbGetCount(&srv, &count);
+    std::vector<MiiImage> images;
+    for(s32 i = 0; R_SUCCEEDED(res) && i < std::min(count, cMiiImageMaxCount); i++) {
+        MiiImage image;
+        res = loadMiiImageAt(&srv, i, &image);
+        if(R_SUCCEEDED(res)) images.push_back(std::move(image));
+    }
+    miiImageDbClose(&srv);
+
+    if(R_SUCCEEDED(res)) *out_images = std::move(images);
+    return res;
+}
+
+/**
+ * @brief Collects IDs of the images already in the DB, to pass as the applet's ValidUuidArray.
+ * When the DB is full, the applet may evict any image not in that array, and the array holds
+ * at most cMiiLaMaxValidUuids entries. So with 9 images, the 9th is still unprotected.
+ */
+constexpr s32 cMiiLaMaxValidUuids = 8; ///< Limit documented by miiLaAppendMiiImage.
+Result getExistingMiiImageIds(Uuid* out_ids, s32* out_count) {
+    Service srv;
+    Result res = openMiiImageDb(&srv);
+    if(R_FAILED(res)) return res;
+
+    s32 count = 0;
+    res = miiImageDbGetCount(&srv, &count);
+    s32 written = 0;
+    for(s32 i = 0; R_SUCCEEDED(res) && i < std::min(count, cMiiLaMaxValidUuids); i++) {
+        MiiImageAttribute attr{};
+        res = miiImageDbGetAttribute(&srv, i, &attr);
+        if(R_SUCCEEDED(res)) out_ids[written++] = attr.id;
+    }
+    miiImageDbClose(&srv);
+
+    *out_count = written;
+    return res;
+}
+
+/// Launches MiiEdit in AppendMiiImage mode, then reads back the image it created.
+Result createMiiImage(MiiImage* out) {
+    // Same restriction as "Show Mii applet": the applet does not launch from applet mode.
+    const AppletType applet_type = appletGetAppletType();
+    if(applet_type != AppletType_Application && applet_type != AppletType_SystemApplication) {
+        return APPLET_UNAVAILABLE;
+    }
+
+    Uuid valid_ids[cMiiLaMaxValidUuids] = {};
+    s32 valid_count = 0;
+    Result res = getExistingMiiImageIds(valid_ids, &valid_count);
+    if(R_FAILED(res)) return res;
+
+    s32 index = -1;
+    res = miiLaAppendMiiImage(MiiSpecialKeyCode_Special, valid_ids, valid_count, &index);
+    if(R_FAILED(res)) return res;
+
+    Service srv;
+    res = openMiiImageDb(&srv);
+    if(R_FAILED(res)) return res;
+    res = loadMiiImageAt(&srv, index, out);
+    miiImageDbClose(&srv);
+    return res;
+}
+
+/// Converts a null-terminated UTF-16 nickname to UTF-8.
+std::string nicknameToUtf8(const char16_t* nickname) {
+    return std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>{}.to_bytes(nickname);
+}
+
+/**
+ * @brief Builds a file name like "<nickname>_<first 8 hex of uuid>.bmp".
+ * The uuid part is there because one Mii can have several images. Non-ASCII
+ * nicknames fall back to the full uuid, matching the charinfo export rule.
+ * Characters that are unsafe in paths are replaced with '_'.
+ */
+std::string getMiiImageFileName(const MiiImage& image) {
+    constexpr size_t cShortIdLength = 8;
+    const std::u16string utf16_name = image.attr.nickname;
+    const std::string utf8_name = nicknameToUtf8(image.attr.nickname);
+    const std::string id_hex = getHexStr(&image.attr.id);
+
+    // Equal lengths means every character was ASCII.
+    if(utf8_name.empty() || utf16_name.length() != utf8_name.length()) {
+        return id_hex + ".bmp";
+    }
+    std::string safe_name = utf8_name;
+    for(char& c : safe_name) {
+        if(!std::isalnum(static_cast<unsigned char>(c)) && c != ' ' && c != '-' && c != '_') {
+            c = '_';
+        }
+    }
+    return safe_name + "_" + id_hex.substr(0, cShortIdLength) + ".bmp";
+}
+
+/// Writes the image as a BMP under cMiiImageExportPath. out_path receives the file written.
+Result saveMiiImageBmp(const MiiImage& image, fs::path* out_path) {
+    std::error_code ec;
+    fs::create_directories(cMiiImageExportPath, ec);
+    const fs::path path = cMiiImageExportPath / getMiiImageFileName(image);
+    if(!writeBufferToFile(path.c_str(), image.bmp_file.get(), MiiImage::cFileSize)) {
+        return FILE_WRITE_FAIL;
+    }
+    if(out_path) *out_path = path;
+    return 0;
+}
+
+/// Saves the image and reports the result as a notification.
+void saveMiiImageBmpWithNotify(const MiiImage& image) {
+    fs::path path;
+    Result res = saveMiiImageBmp(image, &path);
+    errorNotify(res, "Saved " + path.filename().string());
+}
+
+/// Shows the image full size in a popup.
+void showMiiImagePopup(const MiiImage& image) {
+    brls::Image* preview = new brls::Image;
+    preview->setScaleType(brls::ImageScaleType::NO_RESIZE);
+    // borealis uploads the pixels to a texture immediately, so the buffer need not outlive this.
+    preview->setImageRGBA(image.pixels(), cMiiImageWidth, cMiiImageHeight);
+    brls::AppletFrame* frame = new brls::AppletFrame(0, 0);
+    frame->setContentView(preview);
+    brls::PopupFrame::open("Mii image", frame, "", nicknameToUtf8(image.attr.nickname));
 }

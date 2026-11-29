@@ -152,7 +152,8 @@ int main(int argc, char* argv[]) {
     "A tool to import and export Miis in a variety of formats.\n"
     "Supports importing the NFIF, charinfo, coredata and storedata formats.\n"
     "Exports full DBs in NFIF and individual characters in charinfo.\n"
-    "Can also import jpeg images of Mii QR codes and generate new QR codes."
+    "Can also import jpeg images of Mii QR codes and generate new QR codes.\n"
+    "The Images tab has the Mii editor render a Mii image and saves it to \"sd:/MiiPort/images/\" as a lossless 256x256 BMP with transparency."
     , true));
 
     aboutList->addView(new FocusHeader("How to use", false));
@@ -230,7 +231,7 @@ int main(int argc, char* argv[]) {
         else {
             for(int i = 0; i < count; i++) {
                 std::u16string utf16_name = miis[i].nickname;
-                std::string utf8_name = std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>{}.to_bytes(utf16_name);
+                std::string utf8_name = nicknameToUtf8(miis[i].nickname);
                 fs::path export_path;
                 // special characters seem poorly supported in paths. 
                 // If the name uses any, use create ID for file name instead.
@@ -264,8 +265,68 @@ int main(int argc, char* argv[]) {
         }
     }
 
+    // Images tab: the MiiEdit applet (AppendMiiImage mode) renders a Mii into the
+    // system Mii image DB, and these items read it back and save it as BMP.
+    brls::List* imageList = new brls::List();
+    // The image made by the last "Create" press, shared with the "Save" item.
+    // An empty bmp_file means nothing has been created yet.
+    auto lastImage = std::make_shared<MiiImage>();
+
+    brls::ListItem* createImageItem = new brls::ListItem("Create Mii image", "Opens the Mii editor to pick a Mii, expression and pose.");
+    createImageItem->getClickEvent()->subscribe([lastImage](brls::View* view) {
+        MiiImage image;
+        Result res = createMiiImage(&image);
+        if(R_FAILED(res)) {
+            errorNotify(res);
+            return;
+        }
+        *lastImage = image;
+        showMiiImagePopup(image);
+    });
+    imageList->addView(createImageItem);
+
+    brls::ListItem* saveImageItem = new brls::ListItem("Save last image as BMP");
+    saveImageItem->getClickEvent()->subscribe([lastImage](brls::View* view) {
+        if(!lastImage->bmp_file) {
+            errorNotify(MII_IMAGE_NONE_YET);
+            return;
+        }
+        saveMiiImageBmpWithNotify(*lastImage);
+    });
+    imageList->addView(saveImageItem);
+
+    // Images already in the DB when MiiPort started.
+    imageList->addView(new brls::Label(brls::LabelStyle::REGULAR, "Images in the database (A: save, Y: preview)", false));
+    {
+        std::vector<MiiImage> images;
+        Result res = loadAllMiiImages(&images);
+        if(R_FAILED(res)) {
+            std::stringstream ss;
+            ss << "Could not read the Mii image database: 0x" << std::hex << res;
+            imageList->addView(new brls::Label(brls::LabelStyle::REGULAR, ss.str(), true));
+        }
+        else if(images.empty()) {
+            imageList->addView(new brls::Label(brls::LabelStyle::REGULAR, "No Mii images yet.", true));
+        }
+        for(const MiiImage& image : images) {
+            std::stringstream sublabel;
+            sublabel << "Expression " << (int)image.attr.expression << ", pose " << (int)image.attr.pose;
+            brls::ListItem* imageItem = new brls::ListItem(nicknameToUtf8(image.attr.nickname), "", sublabel.str());
+            imageItem->setThumbnailRGBA(image.pixels(), cMiiImageWidth, cMiiImageHeight);
+            imageItem->getClickEvent()->subscribe([image](brls::View* view) {
+                saveMiiImageBmpWithNotify(image);
+            });
+            imageItem->registerAction("Preview", brls::Key::Y, [image] {
+                showMiiImagePopup(image);
+                return true;
+            });
+            imageList->addView(imageItem);
+        }
+    }
+
     rootFrame->addTab("Import", fileList);
     rootFrame->addTab("Export", exportList);
+    rootFrame->addTab("Images", imageList);
     rootFrame->addSeparator();
     rootFrame->addTab("About", aboutList);
 
