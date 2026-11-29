@@ -57,20 +57,8 @@ void errorNotify(Result res, std::string success_message = "Imported!") {
             brls::Application::notify("QR decoding failed");
             break;
         }
-        case AES_CCM_FAILED: {
-            brls::Application::notify("Mii data decryption failed");
-            break;
-        }
         case JPEG_DECODE_FAIL: {
             brls::Application::notify("Jpeg decoding failed");
-            break;
-        }
-        case BAD_KEY_FILE: {
-            brls::Application::notify("Incorrect Mii QR key.\nSee \"About\" tab.");
-            break;
-        }
-        case MISSING_KEY_FILE: {
-            brls::Application::notify("qrkey.txt not found.\nSee \"About\" tab.");
             break;
         }
         case FILE_WRITE_FAIL: {
@@ -297,7 +285,7 @@ Result miiDbAddOrReplaceCharInfoFromFile(const char* file_path) {
     return addOrReplaceStoreDataWithPrompt(&new_data);
 }
 
-Result showQrPopup(ver3StoreData* data, std::string name) {
+Result showQrPopup(const storeData* data, std::string name) {
     int qr_width = 0;
     std::unique_ptr<u32[]> qr_RGBA;
     Result res = generateMiiQr(data, 8, &qr_width, qr_RGBA);
@@ -314,14 +302,12 @@ Result showQrPopup(ver3StoreData* data, std::string name) {
 }
 
 Result importMiiQr(const char* path) {
-    ver3StoreData ver3mii;
     storeData mii;
     Result res;
-    res = parseMiiQr(path, &ver3mii);
+    res = parseMiiQr(path, &mii);
     if(R_FAILED(res)) {
         return res;
     }
-    ver3StoreDataToStoreData(&ver3mii, &mii);
     return addOrReplaceStoreData(&mii);
 }
 

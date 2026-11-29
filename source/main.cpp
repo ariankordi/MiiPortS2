@@ -236,14 +236,10 @@ int main(int argc, char* argv[]) {
     "For example \"7C118DA34ADB46CB8FFC083BD00DC111.coredata\"\n"
     , true));
 
-    aboutList->addView(new FocusHeader("QR key info", false));
+    aboutList->addView(new FocusHeader("QR codes", false));
     aboutList->addView(new brls::Label(brls::LabelStyle::REGULAR, 
-    "In order to import Miis from a QR code or generate QR codes, you must supply the Mii QR key. This is needed to decrypt the Mii data stored in Mii QR codes.\n\n"
-    "You can find this on the internet by searching for \"Mii QR key\" or \"slot0x31KeyN\".\n"
-    "This program looks for the key in hex in the first line of the file \"/MiiPort/qrkey.txt\".\n"
-    "It will accept it in a variety of formats such as:\n"
-    "\"[0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA]\"\n"
-    "or \"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"\n"
+    "Mii QR codes are encrypted and decrypted by the system's Mii service, so no key is needed.\n"
+    "This requires system firmware 23.0.0 or later.\n"
     , true));
 
     const fs::path import_path = "/MiiPort/miis";
@@ -323,9 +319,13 @@ int main(int argc, char* argv[]) {
                     brls::Application::notify("Exported!");
                 });
                 miiItem->registerAction("Show Mii QR", brls::Key::Y, [mii{miis[i]}, name{utf8_name}] {
-                    ver3StoreData qr_data;
-                    charInfoToVer3StoreData(&mii, &qr_data);
-                    Result res = showQrPopup(&qr_data, name);
+                    // The Mii service wraps StoreData, so rebuild one from the CharInfo.
+                    coreData core_data{};
+                    MiiCreateId create_id;
+                    storeData store_data{};
+                    charInfoToCoreData(&mii, &core_data, &create_id);
+                    coreDataToStoreData(&core_data, &create_id, &store_data);
+                    Result res = showQrPopup(&store_data, name);
                     if(R_FAILED(res)) {
                         errorNotify(res);
                     }

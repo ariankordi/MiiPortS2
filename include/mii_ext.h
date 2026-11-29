@@ -296,3 +296,27 @@ Result miiDatabaseGetIndex(MiiDatabase *db, int idx, charInfo* out) {
         *out = tmp;
     return rc;
 }
+
+/// Size of a wrapped (encrypted) StoreData as stored in a Mii QR code.
+/// This is the 112-byte classic block followed by the 32-byte extension.
+const size_t WRAPPED_STORE_DATA_SIZE = 0x90;
+
+/// Wraps (encrypts) a StoreData into the 0x90-byte Mii QR payload.
+/// Uses IDatabaseService command 27, which only exists on firmware 23.0.0 and later.
+/// Fails for special Miis.
+Result miiDatabaseWrapStoreData(MiiDatabase *db, const storeData *in, u8 (*out)[WRAPPED_STORE_DATA_SIZE]) {
+    return serviceDispatchIn(&db->s, 27, *in,
+        .buffer_attrs = { SfBufferAttr_HipcAutoSelect | SfBufferAttr_Out },
+        .buffers = { { *out, WRAPPED_STORE_DATA_SIZE } },
+    );
+}
+
+/// Unwraps (decrypts) a 0x90-byte Mii QR payload into a StoreData.
+/// Uses IDatabaseService command 28, which only exists on firmware 23.0.0 and later.
+/// The service validates the MACs and recomputes the CRCs for this console.
+Result miiDatabaseUnwrapStoreData(MiiDatabase *db, const u8 (*in)[WRAPPED_STORE_DATA_SIZE], storeData *out) {
+    return serviceDispatchOut(&db->s, 28, *out,
+        .buffer_attrs = { SfBufferAttr_HipcAutoSelect | SfBufferAttr_In },
+        .buffers = { { *in, WRAPPED_STORE_DATA_SIZE } },
+    );
+}

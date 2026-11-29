@@ -1,9 +1,6 @@
 #include "quirc.h"
 #include "turbojpeg.h"
-#include <ccm_3ds.h>
-#include <mbedtls/error.h>
 #include <switch/types.h>
-#include <switch/crypto/crc.h>
 #include "errors.h"
 #include "mii_ext.h"
 #include "QR-Code-generator/QrCode.cpp"
@@ -17,201 +14,28 @@
 #include <iomanip>
 #include <sys/stat.h>
 
-const char* QR_KEY_FILE_PATH = "/MiiPort/qrkey.txt";
-const int QR_DATA_SIZE = 0x58;
-const int CCM_TAG_LEN = 0x10;
-typedef struct {
-    u64 nonce;
-    u8 enc_data[QR_DATA_SIZE];
-    u8 ccm_mac[CCM_TAG_LEN];
-} miiQrData;
+/// QR payload lengths that can be unwrapped. 3DS and Wii U codes carry the 112-byte classic block only.
+const size_t CLASSIC_QR_PAYLOAD_SIZE = 0x70;
 
-const u32 MII_QR_KEY_CRC32 = 0xb1cdb267;
-typedef struct {
-    u8 key[0x10];
-} miiQrKey;
+/// Unwraps a scanned QR payload into a StoreData using the Mii service.
+/// Classic 112-byte payloads are zero-padded because the service requires exactly 0x90 bytes
+/// and only reads the extension when its format byte is set.
+Result unwrapMiiQrPayload(const u8* payload, size_t payload_size, storeData* out) {
+    if(payload_size != CLASSIC_QR_PAYLOAD_SIZE && payload_size != WRAPPED_STORE_DATA_SIZE) {
+        return QR_DECODE_FAIL;
+    }
+    u8 wrapped[WRAPPED_STORE_DATA_SIZE] = {0};
+    memcpy(wrapped, payload, payload_size);
 
-int hex2int(char ch) {
-    if (ch >= '0' && ch <= '9')
-        return ch - '0';
-    if (ch >= 'A' && ch <= 'F')
-        return ch - 'A' + 10;
-    if (ch >= 'a' && ch <= 'f')
-        return ch - 'a' + 10;
-    return -1;
+    MiiDatabase db;
+    Result res = miiOpenDatabase(&db, MiiSpecialKeyCode_Special);
+    if(R_FAILED(res)) return res;
+    res = miiDatabaseUnwrapStoreData(&db, &wrapped, out);
+    miiDatabaseClose(&db);
+    return res;
 }
 
-// returns false if the buffer could not be filled
-bool findBytesInText(const char* str, void* out, size_t size) {
-    size_t i = 0;
-    size_t bytes_found = 0;
-    while(true) {
-        if(str[i+1] == 0 || str[i] == 0) {
-            return false;
-        }
-        if(isxdigit(str[i]) && isxdigit(str[i+1])) {
-            ((u8*)out)[bytes_found] = (hex2int(str[i]) << 4) | hex2int(str[i+1]);
-            bytes_found++;
-            i++;
-            if(bytes_found >= size) {
-                return true;
-            }
-        }
-        i++;
-    }
-}
-
-int getMiiKeyFromTxtFile(const char* path, miiQrKey* key_out) {
-    std::string str;
-    std::ifstream key_file(path);
-    if(key_file.fail()) {
-        key_file.close();
-        return MISSING_KEY_FILE;
-    }
-    std::getline(key_file, str);
-    key_file.close();
-    
-    if(!findBytesInText(str.c_str(), key_out, sizeof(miiQrKey))) {
-        return BAD_KEY_FILE;
-    }
-
-    if( !(crc32Calculate(key_out, sizeof(miiQrKey)) == MII_QR_KEY_CRC32) ) {
-        return BAD_KEY_FILE;
-    }
-    return 0;
-}
-
-int aesCcmDecrypt(const void* in, void* out, const int size, const void* nonce, const int nonce_size, const void* key, const int key_size) {
-    int ret = 0;
-    mbedtls_ccm_context ctx;
-    mbedtls_ccm_init(&ctx);
-    const auto ccm_guard = sg::make_scope_guard([ctx{&ctx}]() { mbedtls_ccm_free(ctx); });
-    ret = mbedtls_ccm_setkey(&ctx,
-        MBEDTLS_CIPHER_ID_AES,
-        (unsigned char*)key,
-        key_size * 8
-    );
-    if(ret) {
-        char err[100] = {0};
-        mbedtls_strerror(ret, err, 99);
-        fprintf(stderr, "MbedTLS setkey: %s\n", err);
-        return ret;
-    }
-    ret = mbedtls_ccm_auth_decrypt_3ds(
-        &ctx,
-        size,
-        (unsigned char*)nonce,
-        nonce_size,
-        nullptr,
-        0,
-        (unsigned char*)in,
-        (unsigned char*)out,
-        (unsigned char*)in + size,
-        CCM_TAG_LEN
-    );
-    if(ret) {
-        char err[100] = {0};
-        mbedtls_strerror(ret, err, 99);
-        fprintf(stderr, "MbedTLS decrypt: %s\n", err);
-        return ret;
-    }
-    return 0;
-}
-
-// out must be size+CCM_TAG_LEN for MAC
-int aesCcmEncrypt(const void* in, void* out, const int size, const void* nonce, const int nonce_size, const void* key, const int key_size) {
-    int ret = 0;
-    mbedtls_ccm_context ctx;
-    mbedtls_ccm_init(&ctx);
-    const auto ccm_guard = sg::make_scope_guard([ctx{&ctx}]() { mbedtls_ccm_free(ctx); });
-    ret = mbedtls_ccm_setkey(&ctx,
-        MBEDTLS_CIPHER_ID_AES,
-        (unsigned char*)key,
-        key_size * 8
-    );
-    if(ret) {
-        char err[100] = {0};
-        mbedtls_strerror(ret, err, 99);
-        fprintf(stderr, "MbedTLS setkey: %s\n", err);
-        return ret;
-    }
-    ret = mbedtls_ccm_star_encrypt_and_tag_3ds(
-        &ctx,
-        size,
-        (unsigned char*)nonce,
-        nonce_size,
-        nullptr,
-        0,
-        (unsigned char*)in,
-        (unsigned char*)out,
-        (unsigned char*)out + size,
-        CCM_TAG_LEN
-    );
-    if(ret) {
-        char err[100] = {0};
-        mbedtls_strerror(ret, err, 99);
-        fprintf(stderr, "MbedTLS encrypt: %s\n", err);
-        return ret;
-    }
-    return 0;
-}
-
-Result decryptMiiQrData(miiQrData* data, ver3StoreData* out) {
-    int ret = 0;
-    u8 decrypted_data[QR_DATA_SIZE];
-    const int nonce_size = 8;
-    const int padded_nonce_size = 12;
-    u8 nonce[padded_nonce_size];
-    // pad nonce
-    memcpy(nonce, &data->nonce, nonce_size);
-    memset(nonce + nonce_size, 0, padded_nonce_size - nonce_size);
-
-    miiQrKey key;
-    ret = getMiiKeyFromTxtFile(QR_KEY_FILE_PATH, &key);
-    if(!R_SUCCEEDED(ret)){
-        return ret;
-    }
-    ret = aesCcmDecrypt(&data->enc_data, decrypted_data, QR_DATA_SIZE, &nonce, padded_nonce_size, &key, sizeof(key));
-    if(ret != 0) {
-        return AES_CCM_FAILED;
-    }
-
-    // insert nonce into data
-    memcpy(out, decrypted_data, padded_nonce_size);
-    memcpy((u8*)out + padded_nonce_size, nonce, nonce_size);
-    memcpy((u8*)out + padded_nonce_size + nonce_size, decrypted_data + padded_nonce_size, QR_DATA_SIZE - padded_nonce_size);
-    return 0;
-}
-
-Result encryptMiiQrData(ver3StoreData* in, miiQrData* out) {
-    int ret = 0;
-    u8 unencrypted_data[QR_DATA_SIZE];
-    const int nonce_size = 8;
-    const int padded_nonce_size = 12;
-    u8 nonce[padded_nonce_size];
-
-    miiQrKey key;
-    ret = getMiiKeyFromTxtFile(QR_KEY_FILE_PATH, &key);
-    if(!R_SUCCEEDED(ret)){
-        return ret;
-    }
-    // seperate nonce and rest of data
-    memcpy(unencrypted_data, in, padded_nonce_size);
-    memcpy(&out->nonce, (u8*)in + padded_nonce_size, nonce_size);
-    memcpy(unencrypted_data + padded_nonce_size, (u8*)in + padded_nonce_size + nonce_size, QR_DATA_SIZE - padded_nonce_size);
-
-    // pad nonce
-    memcpy(nonce, &out->nonce, nonce_size);
-    memset(nonce + nonce_size, 0, padded_nonce_size - nonce_size);
-
-    ret = aesCcmEncrypt(unencrypted_data, &out->enc_data, QR_DATA_SIZE, &nonce, padded_nonce_size, &key, sizeof(key));
-    if(ret != 0) {
-        return AES_CCM_FAILED;
-    }
-    return 0;
-}
-
-Result parseMiiQr(const char* path, ver3StoreData* out_mii) {
+Result parseMiiQr(const char* path, storeData* out_mii) {
     struct quirc *qr;
     int w, h, subsamp, colorspace, err = 0;
 
@@ -275,7 +99,7 @@ Result parseMiiQr(const char* path, ver3StoreData* out_mii) {
             return QR_DECODE_FAIL;
         }
         else {        
-            Result res = decryptMiiQrData((miiQrData*)data.payload, out_mii);
+            Result res = unwrapMiiQrPayload(data.payload, data.payload_len, out_mii);
             if(R_FAILED(res)) {
                 return res;
             }
@@ -321,12 +145,15 @@ std::unique_ptr<u32[]> generateQrRGBA(u8 *data, size_t data_size, u32 scale, int
     return out_data;
 }
 
-Result generateMiiQr(ver3StoreData* in, u32 scale, int* out_width, std::unique_ptr<u32[]> &out) {
-    Result ret;
-    miiQrData data;
-    ret = encryptMiiQrData(in, &data);
+Result generateMiiQr(const storeData* in, u32 scale, int* out_width, std::unique_ptr<u32[]> &out) {
+    u8 wrapped[WRAPPED_STORE_DATA_SIZE];
+    MiiDatabase db;
+    Result ret = miiOpenDatabase(&db, MiiSpecialKeyCode_Special);
+    if(R_FAILED(ret)) return ret;
+    ret = miiDatabaseWrapStoreData(&db, in, &wrapped);
+    miiDatabaseClose(&db);
     if(R_SUCCEEDED(ret)) {
-        out = generateQrRGBA((u8*)&data, sizeof(miiQrData), scale, out_width);
+        out = generateQrRGBA(wrapped, sizeof(wrapped), scale, out_width);
     }
     return ret;
 }
