@@ -2,5 +2,6 @@
 *.nacp
 *.nro
 build/*
+build-switch2/*
 libs/quirc/*
 !libs/quirc/PKGBUILD

@@ -6,8 +6,29 @@ ifeq ($(strip $(DEVKITPRO)),)
 $(error "Please set DEVKITPRO in your environment. export DEVKITPRO=<path to>/devkitpro")
 endif
 
+#---------------------------------------------------------------------------------
+# Target console. The default builds for Switch 1 with libnx; "make SWITCH2=1"
+# builds for Switch 2 with libounce (https://github.com/ouncebrew/libounce).
+# The selection pattern (one Makefile, a SWITCH2 toggle, and a separate build
+# directory and output name per console) is modeled on the switch-launcher
+# Makefile of NaGaa95/Vita3K-nx:
+# https://github.com/NaGaa95/Vita3K-nx/blob/main/switch-launcher/Makefile
+#
+# A command-line SWITCH2=1 reaches the recursive make in $(BUILD) through
+# MAKEFLAGS, so both passes agree on the console.
+#---------------------------------------------------------------------------------
+SWITCH2 ?= 0
+
 TOPDIR ?= $(CURDIR)
+ifeq ($(SWITCH2),1)
+# switch2_rules wraps libnx's switch_rules: it sets LIBNX to libounce, defines
+# SWITCH2_CPU, and puts the Switch 2 portlibs (OunceVK's EGL/GL) first, so the
+# libraries borealis links (-lglfw3 -lEGL -lglapi -ldrm_nouveau) resolve to
+# the Switch 2 implementations without further changes.
+include $(DEVKITPRO)/libounce/switch2_rules
+else
 include $(DEVKITPRO)/libnx/switch_rules
+endif
 
 #---------------------------------------------------------------------------------
 # TARGET is the name of the output
@@ -37,8 +58,18 @@ include $(DEVKITPRO)/libnx/switch_rules
 #   of a homebrew executable (.nro). This is intended to be used for sysmodules.
 #   NACP building is skipped as well.
 #---------------------------------------------------------------------------------
+ifeq ($(SWITCH2),1)
+# Separate outputs, so object files built with different headers and CPU flags
+# never mix, and both NROs can coexist.
+TARGET		:=	$(notdir $(CURDIR))-Switch2
+BUILD		:=	build-switch2
+else
 TARGET		:=	$(notdir $(CURDIR))
 BUILD		:=	build
+endif
+# Pinned so the Switch 2 NRO shows the same name in the homebrew menu; it
+# would otherwise default to the TARGET name.
+APP_TITLE	:=	MiiPort
 SOURCES		:=	source
 DATA		:=	data
 ICON		:=	resources/icon/MiiPortTitle.jpg
@@ -53,7 +84,13 @@ BOREALIS_RESOURCES	:=	romfs:/
 #---------------------------------------------------------------------------------
 # options for code generation
 #---------------------------------------------------------------------------------
-ARCH	:=	-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+ifeq ($(SWITCH2),1)
+# SWITCH2_CPU comes from libounce's switch2_cpu.mk (Cortex-A78C), via switch2_rules.
+CPU_ARCH	:=	$(SWITCH2_CPU)
+else
+CPU_ARCH	:=	-march=armv8-a+crc+crypto -mtune=cortex-a57
+endif
+ARCH	:=	$(CPU_ARCH) -mtp=soft -fPIE
 
 CFLAGS	:=	-g -Wall -O2 -ffunction-sections \
 			$(ARCH) $(DEFINES)
@@ -64,7 +101,10 @@ CFLAGS	+=	$(INCLUDE) -D__SWITCH__ \
 CXXFLAGS	:= $(CFLAGS) -std=c++1z -O2
 
 ASFLAGS	:=	-g $(ARCH)
-LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
+# $(LIBNX) is libnx or libounce depending on which rules file was included
+# (switch_rules sets LIBNX ?= $(DEVKITPRO)/libnx), so the right specs and linker
+# script are used for each console.
+LDFLAGS	=	-specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
 LIBS	:= -lnx -lm -lturbojpeg -lquirc -lmbedcrypto
 
