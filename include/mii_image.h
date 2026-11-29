@@ -14,8 +14,8 @@
  *
  * Pixel layout: the service hands back the GPU texture as stored, which is block-linear
  * RGBA8, not linear. On Switch 2 that was confirmed from real exports, which decode cleanly
- * with the Ounce GOB layout and the standard block height (16). Switch 1 is assumed to be the
- * same with the Tegra X1 GOB layout, but that has not been checked against a real image.
+ * with the Ounce GOB layout and the standard block height (16). Switch 1 uses the Tegra X1
+ * GOB layout and was tested the same way.
  *
  * Why not libnx's own switch/services/miiimg.h: its miiimgInitialize sends
  * Initialize with enableFormat = 1 (verified by disassembling libounce's miiimg.o),

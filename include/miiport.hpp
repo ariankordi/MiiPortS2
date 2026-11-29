@@ -11,7 +11,7 @@ namespace fs = std::filesystem;
 #include "mii_qr.hpp"
 #include "errors.h"
 #include "mii_image.h"
-#include "bmp_writer.hpp"
+#include "png_writer.hpp"
 #include "TegraBlockLinear/TegraBlockLinear.hpp"
 
 void errorCodeNotify(Result res) {
@@ -343,19 +343,16 @@ Result importMiiFile(fs::path file_path) {
 
 // ---------------------------------------------------------------------------
 // Mii image mode: the MiiEdit applet renders images into the Mii image DB
-// ("miiimg"), and these helpers read them back and save them as BMP.
+// ("miiimg"), and these helpers read them back and save them as PNG.
 // ---------------------------------------------------------------------------
 
-/// One image from the Mii image database, held as a complete BMP file in memory.
+/// One image from the Mii image database, held as linear RGBA8 pixels in memory.
 struct MiiImage {
-    /// BMP header followed by the RGBA8 pixels LoadImage wrote into the tail.
-    static constexpr size_t cFileSize = cBmpHeaderSize + cMiiImageSize;
+    MiiImageAttribute attr{};          ///< Which Mii, expression and pose this is.
+    std::shared_ptr<u8[]> pixel_data;  ///< cMiiImageSize bytes of top-down RGBA8; shared so UI lambdas can capture it cheaply.
 
-    MiiImageAttribute attr{};       ///< Which Mii, expression and pose this is.
-    std::shared_ptr<u8[]> bmp_file; ///< cFileSize bytes; shared so UI lambdas can capture it cheaply.
-
-    /// The raw top-down RGBA8 pixels, for display.
-    const u8* pixels() const { return bmp_file.get() + cBmpHeaderSize; }
+    /// The raw top-down RGBA8 pixels, for display and PNG encoding.
+    const u8* pixels() const { return pixel_data.get(); }
 };
 
 /// Where saved images go.
@@ -380,18 +377,17 @@ Result loadMiiImageAt(Service* srv, s32 index, MiiImage* out) {
     if(R_FAILED(res)) return res;
 
     // The service returns the block-linear texture as stored, so it lands in a
-    // temporary buffer and is deswizzled into the tail, behind the BMP header.
+    // temporary buffer and is deswizzled into the final buffer.
     std::unique_ptr<u8[]> swizzled(new u8[cMiiImageSize]);
     res = miiImageDbLoadImage(srv, &image.attr.id, swizzled.get());
     if(R_FAILED(res)) return res;
 
-    image.bmp_file.reset(new u8[MiiImage::cFileSize]);
-    writeBmpHeader(cMiiImageWidth, cMiiImageHeight, image.bmp_file.get(), MiiImage::cFileSize);
+    image.pixel_data.reset(new u8[cMiiImageSize]);
     // One RGBA8 pixel per "block", since the format is uncompressed.
     const int block_height = TegraBlockLinear::blockHeightFromSurfaceHeight(cMiiImageHeight);
     TegraBlockLinear::deswizzle(swizzled.get(), 0, cMiiImageWidth, cMiiImageHeight,
         cMiiImageBytesPerPixel, block_height, cMiiImageOunceGob,
-        image.bmp_file.get(), cBmpHeaderSize);
+        image.pixel_data.get(), 0);
 
     *out = std::move(image);
     return 0;
@@ -473,7 +469,7 @@ std::string nicknameToUtf8(const char16_t* nickname) {
 }
 
 /**
- * @brief Builds a file name like "<nickname>_<first 8 hex of uuid>.bmp".
+ * @brief Builds a file name like "<nickname>_<first 8 hex of uuid>.png".
  * The uuid part is there because one Mii can have several images. Non-ASCII
  * nicknames fall back to the full uuid, matching the charinfo export rule.
  * Characters that are unsafe in paths are replaced with '_'.
@@ -486,7 +482,7 @@ std::string getMiiImageFileName(const MiiImage& image) {
 
     // Equal lengths means every character was ASCII.
     if(utf8_name.empty() || utf16_name.length() != utf8_name.length()) {
-        return id_hex + ".bmp";
+        return id_hex + ".png";
     }
     std::string safe_name = utf8_name;
     for(char& c : safe_name) {
@@ -494,15 +490,19 @@ std::string getMiiImageFileName(const MiiImage& image) {
             c = '_';
         }
     }
-    return safe_name + "_" + id_hex.substr(0, cShortIdLength) + ".bmp";
+    return safe_name + "_" + id_hex.substr(0, cShortIdLength) + ".png";
 }
 
-/// Writes the image as a BMP under cMiiImageExportPath. out_path receives the file written.
-Result saveMiiImageBmp(const MiiImage& image, fs::path* out_path) {
+/// Writes the image as a PNG under cMiiImageExportPath. out_path receives the file written.
+Result saveMiiImagePng(const MiiImage& image, fs::path* out_path) {
     std::error_code ec;
     fs::create_directories(cMiiImageExportPath, ec);
     const fs::path path = cMiiImageExportPath / getMiiImageFileName(image);
-    if(!writeBufferToFile(path.c_str(), image.bmp_file.get(), MiiImage::cFileSize)) {
+    const std::vector<u8> png = encodePng(image.pixels(), cMiiImageWidth, cMiiImageHeight);
+    if(png.empty()) {
+        return FILE_WRITE_FAIL;
+    }
+    if(!writeBufferToFile(path.c_str(), png.data(), png.size())) {
         return FILE_WRITE_FAIL;
     }
     if(out_path) *out_path = path;
@@ -510,9 +510,9 @@ Result saveMiiImageBmp(const MiiImage& image, fs::path* out_path) {
 }
 
 /// Saves the image and reports the result as a notification.
-void saveMiiImageBmpWithNotify(const MiiImage& image) {
+void saveMiiImagePngWithNotify(const MiiImage& image) {
     fs::path path;
-    Result res = saveMiiImageBmp(image, &path);
+    Result res = saveMiiImagePng(image, &path);
     errorNotify(res, "Saved " + path.filename().string());
 }
 
@@ -536,7 +536,7 @@ class FocusImage : public brls::Image {
         }
 };
 
-/// Shows the image in a popup, with A to save it as BMP.
+/// Shows the image in a popup, with A to save it as PNG.
 void showMiiImagePopup(const MiiImage& image) {
     FocusImage* preview = new FocusImage;
     // FIT, because the Switch 2 image (512x512) is taller than the popup's content area.
@@ -544,8 +544,8 @@ void showMiiImagePopup(const MiiImage& image) {
     // borealis uploads the pixels to a texture immediately, so the buffer need not outlive this.
     preview->setImageRGBA(image.pixels(), cMiiImageWidth, cMiiImageHeight);
     // The lambda keeps its own reference to the shared pixel buffer.
-    preview->registerAction("Save as BMP", brls::Key::A, [image] {
-        saveMiiImageBmpWithNotify(image);
+    preview->registerAction("Save as PNG", brls::Key::A, [image] {
+        saveMiiImagePngWithNotify(image);
         return true;
     });
     brls::AppletFrame* frame = new brls::AppletFrame(0, 0);

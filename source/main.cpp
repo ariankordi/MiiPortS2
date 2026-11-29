@@ -152,9 +152,9 @@ void populateMiiImageRows(brls::List* list, size_t first_row) {
         brls::ListItem* imageItem = new brls::ListItem(nicknameToUtf8(image.attr.nickname), "", sublabel.str());
         imageItem->setThumbnailRGBA(image.pixels(), cMiiImageWidth, cMiiImageHeight);
         imageItem->getClickEvent()->subscribe([image](brls::View* view) {
-            saveMiiImageBmpWithNotify(image);
+            saveMiiImagePngWithNotify(image);
         });
-        imageItem->updateActionHint(brls::Key::A, "Save as BMP");
+        imageItem->updateActionHint(brls::Key::A, "Save as PNG");
         imageItem->registerAction("Preview", brls::Key::Y, [image] {
             showMiiImagePopup(image);
             return true;
@@ -224,7 +224,7 @@ int main(int argc, char* argv[]) {
     "Supports importing the NFIF, charinfo, coredata and storedata formats.\n"
     "Exports full DBs in NFIF and individual characters in charinfo.\n"
     "Can also import jpeg images of Mii QR codes and generate new QR codes.\n"
-    "The Images tab has the Mii editor render a Mii image and saves it to \"sd:/MiiPort/images/\" as a lossless BMP with transparency (256x256, or 512x512 on Switch 2)."
+    "The Images tab has the Mii editor render a Mii image and saves it to \"sd:/MiiPort/images/\" as a PNG with transparency (256x256, or 512x512 on Switch 2)."
     , true));
 
     aboutList->addView(new FocusHeader("How to use", false));
@@ -337,7 +337,7 @@ int main(int argc, char* argv[]) {
     }
 
     // Images tab: the MiiEdit applet (AppendMiiImage mode) renders a Mii into the
-    // system Mii image DB, and these items read it back and save it as BMP.
+    // system Mii image DB, and these items read it back and save it as PNG.
     brls::List* imageList = new brls::List();
 
     brls::ListItem* createImageItem = new brls::ListItem("Create Mii image", "Opens the Mii editor to pick a Mii, expression and pose.");

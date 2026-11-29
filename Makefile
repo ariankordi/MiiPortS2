@@ -106,7 +106,7 @@ ASFLAGS	:=	-g $(ARCH)
 # script are used for each console.
 LDFLAGS	=	-specs=$(LIBNX)/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS	:= -lnx -lm -lturbojpeg -lquirc
+LIBS	:= -lnx -lm -lturbojpeg -lquirc -lz
 
 #---------------------------------------------------------------------------------
 # list of directories containing libraries, this must be the top level containing
