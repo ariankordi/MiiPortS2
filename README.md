@@ -1,35 +1,28 @@
-# MiiPort
-A Nintendo Switch homebrew for importing and exporting Miis.
+# MiiPort Switch 2 Fork
+
+See the [original README](https://github.com/Genwald/MiiPort/blob/0.1.2/README.md) for all other details.
+
+### Here, you will find...
+* Support to run on the Switch 2 with KaiHEN.
+* Improved QR code support:
+    * Uses the [built-in encryption functions](https://switchbrew.org/wiki/Shared_Database_services#IDatabaseService) on 23.0.0, meaning no more keys needed.
+    * Import/export QR code images with Switch colors, which works on Switch 1 as well!
+* Image exporting!
+    * Uses the exact same UI as for user profile pictures. In fact, if you set a Mii image there then come back into MiiPort, it shows Mii images you previously made in the user settings. How cool is that?
+    * Does not include background colors or shadow (but it is a transparent output!)
+* New buttons to conveniently export and import all Miis + images.
+
 ## Installation
-[Download a release](https://github.com/Genwald/MiiPort/releases/latest) and then place the .nro file at `sd:/switch/MiiPort.nro`
+[Download a release](https://github.com/ariankordi/MiiPortS2/releases/latest) for your console, and then place the .nro file at `sd:/switch/`.
 
+**TODO November 30th: Must tag/release as 0.2.0 after getting screenshots!** Post for Switch 1/2, do a final test on both.
 
-Some features require the setting 
-```
-[mii]
-is_db_test_mode_enabled=u8!0x1
-```
-which can be set in `/atmosphere/config/system_settings.ini`
 ## Screenshots
-<img alt="Import tab" src="https://user-images.githubusercontent.com/11589515/116328811-6dd88380-a78f-11eb-841d-b06d5ed3f587.jpg" width="65%">
-<img alt="Export tab"  src="https://user-images.githubusercontent.com/11589515/116329846-d163b080-a791-11eb-917f-1d4921a54545.jpg" width="65%">
 
+**TODO TODO!!!!!!!! GET VIDEOS on JP SWITCH for Privacy**
+1. import/export data, qr codes, reflect in applet
+2. image mode and export
 
-## Usage
-Place Mii character files in `sd:/MiiPort/Miis/` with a file extension that corresponds to their format.  
-currently supported import formats include:
-- jpeg images of Mii QR codes
-    - requires the mii QR key
-- charinfo
-    - can also use the `.bin` extension
-- NFIF
-    - can also use the `.dat` extension
-- coredata
-- storedata
+## Why isn't this upstream
+Because I don't want to be rude by submitting a vibe-coded pull reques, when I don't know the author's opinion on generative AI. 
 
-## QR key
-In order to import Miis from a qr code, you must supply the Mii QR key. This is needed to decrypt the Mii data stored in Mii QR codes. You can find this on the internet by searching for "Mii QR key" or "slot0x31KeyN".  
-This program looks for the key in hex in the file `/MiiPort/qrkey.txt`.
-It will accept it in a variety of formats such as:
-`[0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA, 0xAA]`
-or `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`
