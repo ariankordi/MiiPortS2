@@ -298,18 +298,17 @@ Result miiDatabaseGetIndex(MiiDatabase *db, int idx, charInfo* out) {
 }
 
 /// Size of a wrapped (encrypted) StoreData as stored in a Mii QR code.
-/// This is the 112-byte classic block followed by the 32-byte extension.
+/// This is the 112-byte 3DS/Wii U block followed by the 32-byte extension.
 const size_t WRAPPED_STORE_DATA_SIZE = 0x90;
 
-/// Returns whether the system Mii service can be expected to have the QR wrap and unwrap commands.
-/// They were added in firmware 23.0.0 on both consoles.
-/// The version is read from set:sys, the same call Nintendo's nn::settings::system::GetFirmwareVersion
-/// makes (command 4, 0x100-byte buffer), rather than from hosversionGet(). On Switch 2 libounce takes
-/// hosversionGet() from the loader's environment when one is provided, and that value does not
-/// necessarily match the system version. Requires setsysInitialize() to have been called.
-/// hosversionGet() is the fallback if set:sys fails.
+/// Returns whether the system Mii service has the QR
+/// wrap and unwrap commands (firmware 23.0.0 and later).
+/// Requires setsysInitialize() to have been called.
 inline bool miiQrCommandsSupported() {
     SetSysFirmwareVersion version;
+    // Get version from set:sys rather than hosversionGet(), since on S2 the latter
+    // may come from the loader's environment and not match the system version.
+    // Falls back to hosversionGet() if set:sys fails.
     if(R_FAILED(setsysGetFirmwareVersion(&version))) {
         return hosversionAtLeast(23, 0, 0);
     }

@@ -165,26 +165,6 @@ void populateMiiImageRows(brls::List* list, size_t first_row) {
 
 const std::string TITLE = "MiiPort";
 
-#ifdef __SWITCH2__
-// Switch 2 screen size, handheld and docked alike.
-constexpr int SWITCH2_WIDTH  = 1920;
-constexpr int SWITCH2_HEIGHT = 1080;
-
-/// Keeps the window at 1080p on Switch 2.
-/// The switch-glfw portlib assumes handheld is 720p (Switch 1) and requests a
-/// 1280x720 window whenever the operation mode changes. OunceVK ignores the
-/// matching crop and presents the whole 1080p buffer, so the UI would shrink
-/// into a corner. Undoing the request here makes borealis rescale (its
-/// framebuffer callback derives the scale from the window width).
-/// Approach found in NX-torrent-player's borealis patch (shodowlo/NX-torrent-player,
-/// library/borealis/library/lib/platforms/glfw/glfw_video.cpp); reimplemented
-/// here as a size callback so that borealis itself stays unmodified.
-static void forceFullHdWindow(GLFWwindow* window, int width, int height) {
-    if (width != SWITCH2_WIDTH || height != SWITCH2_HEIGHT)
-        glfwSetWindowSize(window, SWITCH2_WIDTH, SWITCH2_HEIGHT);
-}
-#endif
-
 int main(int argc, char* argv[]) {
     brls::Logger::setLogLevel(brls::LogLevel::INFO);
 
@@ -205,8 +185,19 @@ int main(int argc, char* argv[]) {
     }
 
 #ifdef __SWITCH2__
+    // The switch-glfw portlib assumes handheld is 720p and requests a 1280x720 window on every
+    // operation mode change, but OunceVK presents the whole 1080p buffer, so the UI would shrink
+    // into a corner. Undoing the request makes borealis rescale.
+    // Approach from NX-torrent-player's borealis patch (shodowlo/NX-torrent-player,
+    // library/borealis/library/lib/platforms/glfw/glfw_video.cpp), reimplemented as a size callback.
     // borealis keeps its window private, but GLFW exposes the current context.
     if (GLFWwindow* window = glfwGetCurrentContext()) {
+        constexpr int OUNCE_WIDTH  = 1920;
+        constexpr int OUNCE_HEIGHT = 1080;
+        auto forceFullHdWindow = [](GLFWwindow* resized, int width, int height) {
+            if (width != OUNCE_WIDTH || height != OUNCE_HEIGHT)
+                glfwSetWindowSize(resized, OUNCE_WIDTH, OUNCE_HEIGHT);
+        };
         glfwSetWindowSizeCallback(window, forceFullHdWindow);
         forceFullHdWindow(window, 0, 0);
     }

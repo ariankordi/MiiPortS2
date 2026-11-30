@@ -14,14 +14,14 @@
 #include <iomanip>
 #include <sys/stat.h>
 
-/// QR payload lengths that can be unwrapped. 3DS and Wii U codes carry the 112-byte classic block only.
-const size_t CLASSIC_QR_PAYLOAD_SIZE = 0x70;
+/// QR payload lengths that can be unwrapped. 3DS and Wii U codes carry the 112-byte block only.
+const size_t CTR_QR_PAYLOAD_SIZE = 0x70;
 
 /// Unwraps a scanned QR payload into a StoreData using the Mii service.
-/// Classic 112-byte payloads are zero-padded because the service requires exactly 0x90 bytes
+/// 3DS/Wii U 112-byte payloads are zero-padded because the service requires exactly 0x90 bytes
 /// and only reads the extension when its format byte is set.
 Result unwrapMiiQrPayload(const u8* payload, size_t payload_size, storeData* out) {
-    if(payload_size != CLASSIC_QR_PAYLOAD_SIZE && payload_size != WRAPPED_STORE_DATA_SIZE) {
+    if(payload_size != CTR_QR_PAYLOAD_SIZE && payload_size != WRAPPED_STORE_DATA_SIZE) {
         return QR_DECODE_FAIL;
     }
     if(!miiQrCommandsSupported()) {

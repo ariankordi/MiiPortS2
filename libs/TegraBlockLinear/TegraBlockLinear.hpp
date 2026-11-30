@@ -4,21 +4,9 @@
 class TegraBlockLinear;
 
 /**
- * Tegra block-linear deswizzle, trimmed fork for MiiPort.
- * 
- * <p>Source: mii-fusion-experiments (Arian Kordi), Resource/NX/ResourceTextureDecoderNX.fu,
- * https://try.gogs.io/arian/mii-fusion-experiments (HEAD 5631614 plus the
- * uncommitted Ounce GOB edit in that working tree).
- * Which itself was ported from AboodXD BNTX Extractor (MIT):
+ * Tegra block-linear deswizzle.
+ * Ported from AboodXD BNTX Extractor (MIT):
  * https://github.com/aboood40091/BNTX-Extractor/blob/master/swizzle.py
- * <p>Changes from upstream:
- * - Kept only the TegraBlockLinear class; dropped ResourceTextureDecoderNX, which
- * depends on the rest of the Resource library.
- * - GetAddr and Deswizzle take an ounceGob argument choosing the GOB-internal layout:
- * false is the upstream committed (Switch 1 / NX) layout, true is the Switch 2 (Ounce)
- * layout from the uncommitted working-tree edit. The caller picks it at compile time.
- * <p>Generated from a local, uncommitted .fu fork (MiiPort scratch/TegraBlockLinear.fu):
- * fut -o libs/TegraBlockLinear/TegraBlockLinear.cpp scratch/TegraBlockLinear.fu
  */
 class TegraBlockLinear
 {
