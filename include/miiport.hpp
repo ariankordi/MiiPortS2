@@ -2,6 +2,8 @@
 #include <string>
 #include <cstring>
 #include <filesystem>
+#include <set>
+#include <vector>
 namespace fs = std::filesystem;
 
 #include <switch.h>
@@ -179,7 +181,8 @@ void showDupeCreateIDPopup(storeData *input){
     dialog->open();
 }
 
-Result addOrReplaceStoreDataWithPrompt(storeData *input) {
+/// Adds the Mii. On a Mii ID clash, asks the user what to do, or just replaces if replace_duplicates is set (bulk imports).
+Result addOrReplaceStoreDataWithPrompt(storeData *input, bool replace_duplicates = false) {
     MiiDatabase DbService;
     Result res;
     int idx;
@@ -188,7 +191,7 @@ Result addOrReplaceStoreDataWithPrompt(storeData *input) {
     res = miiDatabaseFindIndex(&DbService, &input->create_id, true, &idx);
     if(R_FAILED(res)) return res;
     // duplicate create ID found
-    if(idx != -1) {
+    if(idx != -1 && !replace_duplicates) {
         showDupeCreateIDPopup(input);
         res = SHOWING_POPUP;
     }
@@ -243,15 +246,15 @@ Result miiDbImportFromFile(const char* file_path) {
     return importNFIF(&Db);
 }
 
-Result miiDbAddOrReplaceStoreDataFromFile(const char* file_path) {
+Result miiDbAddOrReplaceStoreDataFromFile(const char* file_path, bool replace_duplicates = false) {
     storeData in_data;
     readFromFile(file_path, &in_data);
     // run this to regenerate checksums
     setStoreDataCrc16(&in_data);
-    return addOrReplaceStoreDataWithPrompt(&in_data);
+    return addOrReplaceStoreDataWithPrompt(&in_data, replace_duplicates);
 }
 
-Result miiDbAddOrReplaceCoreDataFromFile(const char* file_path) {
+Result miiDbAddOrReplaceCoreDataFromFile(const char* file_path, bool replace_duplicates = false) {
     coreData in_data;
     storeData new_data;
     MiiCreateId id;
@@ -272,10 +275,10 @@ Result miiDbAddOrReplaceCoreDataFromFile(const char* file_path) {
     printf("\n");
     
     coreDataToStoreData(&in_data, &id, &new_data);
-    return addOrReplaceStoreDataWithPrompt(&new_data);
+    return addOrReplaceStoreDataWithPrompt(&new_data, replace_duplicates);
 }
 
-Result miiDbAddOrReplaceCharInfoFromFile(const char* file_path) {
+Result miiDbAddOrReplaceCharInfoFromFile(const char* file_path, bool replace_duplicates = false) {
     charInfo in_data;
     coreData intermediate;
     storeData new_data;
@@ -286,8 +289,10 @@ Result miiDbAddOrReplaceCharInfoFromFile(const char* file_path) {
     charInfoToCoreData(&in_data, &intermediate, &id);
     coreDataToStoreData(&intermediate, &id, &new_data);
 
-    return addOrReplaceStoreDataWithPrompt(&new_data);
+    return addOrReplaceStoreDataWithPrompt(&new_data, replace_duplicates);
 }
+
+std::string nicknameToUtf8(const char16_t* nickname);
 
 /// Where Mii files are imported from and exported to.
 const fs::path cMiiFilesPath = "/MiiPort/miis";
@@ -358,22 +363,23 @@ Result importMiiQr(const char* path) {
     return addOrReplaceStoreData(&mii);
 }
 
-Result importMiiFile(fs::path file_path) {
+/// Imports one file by extension. replace_duplicates skips the Mii ID clash prompt (see addOrReplaceStoreDataWithPrompt).
+Result importMiiFile(fs::path file_path, bool replace_duplicates = false) {
     std::string ext = file_path.extension().string();
     stringToLower(&ext);
     Result res = 0;
     
     if(ext == ".charinfo" || ext == ".bin") {
-        res = miiDbAddOrReplaceCharInfoFromFile(file_path.c_str());
+        res = miiDbAddOrReplaceCharInfoFromFile(file_path.c_str(), replace_duplicates);
     }
     else if(ext == ".nfif" || ext == ".dat") {
         res = miiDbImportFromFile(file_path.c_str());
     }
     else if(ext == ".coredata") {
-        res = miiDbAddOrReplaceCoreDataFromFile(file_path.c_str());
+        res = miiDbAddOrReplaceCoreDataFromFile(file_path.c_str(), replace_duplicates);
     }
     else if(ext == ".storedata") {
-        res = miiDbAddOrReplaceStoreDataFromFile(file_path.c_str());
+        res = miiDbAddOrReplaceStoreDataFromFile(file_path.c_str(), replace_duplicates);
     }
     else if(ext == ".jpg" || ext == ".jpeg") {
         res = importMiiQr(file_path.c_str());
@@ -382,6 +388,82 @@ Result importMiiFile(fs::path file_path) {
         return UNSUPPORTED_EXT;
     }
     return res;
+}
+
+/**
+ * @brief Imports every file in paths that has a supported extension, replacing Miis with a clashing Mii ID.
+ * Replacing (instead of prompting) is what makes this usable in bulk, and makes export-then-import a round trip.
+ * Stops early if the Mii database is full, since the rest would fail the same way.
+ */
+constexpr Result cDbFullResult = 0xa7e; ///< Same code errorNotify reports as "Mii database is full".
+void importAllMiiFiles(const std::vector<fs::path>& paths) {
+    int imported = 0;
+    int failed = 0;
+    int skipped = 0;
+    Result last_error = 0;
+    for(const fs::path& path : paths) {
+        const Result res = importMiiFile(path, true);
+        if(res == UNSUPPORTED_EXT) {
+            skipped++;
+        }
+        else if(R_FAILED(res)) {
+            failed++;
+            last_error = res;
+            if(res == cDbFullResult) break;
+        }
+        else {
+            imported++;
+        }
+    }
+    if(failed == 0) {
+        std::stringstream ss;
+        ss << "Imported " << imported << " file(s)";
+        if(skipped > 0) ss << ", skipped " << skipped;
+        brls::Application::notify(ss.str());
+    }
+    else {
+        std::stringstream ss;
+        ss << "Imported " << imported << ", failed " << failed;
+        brls::Application::notify(ss.str());
+        // The last failure's reason, so "failed" is not a dead end.
+        errorNotify(last_error);
+    }
+}
+
+/// Where a Mii's charinfo is exported: "<name>.charinfo", or "<Mii ID>.charinfo" if the name has non-ASCII characters (poorly supported in paths).
+fs::path getCharInfoExportPath(const charInfo& mii) {
+    const std::u16string utf16_name = mii.nickname;
+    const std::string utf8_name = nicknameToUtf8(mii.nickname);
+    // Compare lengths to check for special characters.
+    if(utf16_name.length() == utf8_name.length()) {
+        return cMiiFilesPath / (utf8_name + ".charinfo");
+    }
+    return cMiiFilesPath / (getHexStr(&mii.create_id) + ".charinfo");
+}
+
+/**
+ * @brief Writes every Mii as a charinfo file into cMiiFilesPath.
+ * Miis whose names collide (or are unusable as file names) get their Mii ID as the file name,
+ * so that no Mii silently overwrites another within the batch.
+ * @return How many files were written. Failures are counted in out_failed.
+ */
+int exportAllCharInfos(const charInfo* miis, int count, int* out_failed) {
+    std::error_code ec;
+    fs::create_directories(cMiiFilesPath, ec);
+    std::set<fs::path> used_paths;
+    int written = 0;
+    *out_failed = 0;
+    for(int i = 0; i < count; i++) {
+        fs::path path = getCharInfoExportPath(miis[i]);
+        if(!used_paths.insert(path).second) {
+            path = cMiiFilesPath / (getHexStr(&miis[i].create_id) + ".charinfo");
+            used_paths.insert(path);
+        }
+        charInfo mii = miis[i];
+        if(writeToFile(path.c_str(), &mii)) written++;
+        else (*out_failed)++;
+    }
+    return written;
 }
 
 // ---------------------------------------------------------------------------
@@ -557,6 +639,17 @@ void saveMiiImagePngWithNotify(const MiiImage& image) {
     fs::path path;
     Result res = saveMiiImagePng(image, &path);
     errorNotify(res, "Saved " + path.filename().string());
+}
+
+/// Saves every image in the list and reports how many succeeded.
+void saveAllMiiImagesWithNotify(const std::vector<MiiImage>& images) {
+    int saved = 0;
+    for(const MiiImage& image : images) {
+        if(R_SUCCEEDED(saveMiiImagePng(image, nullptr))) saved++;
+    }
+    std::stringstream ss;
+    ss << "Saved " << saved << " of " << images.size() << " image(s)";
+    brls::Application::notify(ss.str());
 }
 
 /// Shows the image in a popup, with A to save it as PNG.

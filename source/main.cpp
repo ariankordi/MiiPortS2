@@ -252,7 +252,12 @@ int main(int argc, char* argv[]) {
     // iterator does not give unicode paths at all
     std::copy(fs::directory_iterator(import_path), fs::directory_iterator(), std::back_inserter(dirEntVec));
     std::sort(dirEntVec.begin(), dirEntVec.end());
+    // borealis lists can't insert at an index, so this goes in first and is removed again if there are no files.
+    brls::ListItem* importAllItem = new brls::ListItem("Import all files", "Imports every file below. Miis with an existing Mii ID are replaced.");
+    fileList->addView(importAllItem);
+    std::vector<fs::path> importablePaths;
     for(fs::path path: dirEntVec) {
+        importablePaths.push_back(path);
         brls::ListItem* fileItem = new brls::ListItem(path.filename());
         if(path.extension() == ".jpg") {
             fileItem->setThumbnail(path);
@@ -262,6 +267,12 @@ int main(int argc, char* argv[]) {
             errorNotify(res);
         });
         fileList->addView(fileItem);
+    }
+    importAllItem->getClickEvent()->subscribe([importablePaths](brls::View* view) {
+        importAllMiiFiles(importablePaths);
+    });
+    if(importablePaths.empty()) {
+        fileList->removeView(0);
     }
     if(fileList->getViewsCount() == 0){
         fileList->setAllowFocus(false);
@@ -297,19 +308,20 @@ int main(int argc, char* argv[]) {
             errorNotify(res);
         }
         else {
+            brls::ListItem* exportAllItem = new brls::ListItem("Export all Miis as charinfo", "One file per Mii.");
+            exportAllItem->getClickEvent()->subscribe([allMiis{std::vector<charInfo>(miis, miis + count)}](brls::View* view) {
+                int failed = 0;
+                const int written = exportAllCharInfos(allMiis.data(), (int)allMiis.size(), &failed);
+                std::stringstream ss;
+                ss << "Exported " << written << " Mii(s)";
+                if(failed > 0) ss << ", " << failed << " failed";
+                brls::Application::notify(ss.str());
+            });
+            exportAllItem->setTextSize(28);
+            exportList->addView(exportAllItem);
             for(int i = 0; i < count; i++) {
-                std::u16string utf16_name = miis[i].nickname;
                 std::string utf8_name = nicknameToUtf8(miis[i].nickname);
-                fs::path export_path;
-                // special characters seem poorly supported in paths. 
-                // If the name uses any, use create ID for file name instead.
-                // compare lengths to check for special characters.
-                if(utf16_name.length() == utf8_name.length()) {
-                    export_path = import_path / utf8_name += ".charinfo";
-                }
-                else {
-                    export_path = import_path / getHexStr(&miis[i].create_id) += ".charinfo";
-                }
+                fs::path export_path = getCharInfoExportPath(miis[i]);
                 // Taken before export_path is moved into the click handler below.
                 std::string file_stem = export_path.stem().string();
                 // todo: face icon for each Mii?
@@ -345,6 +357,17 @@ int main(int argc, char* argv[]) {
 
     brls::ListItem* createImageItem = new brls::ListItem("Create Mii image", "Opens the Mii editor to pick a Mii, expression and pose.");
     imageList->addView(createImageItem);
+    brls::ListItem* exportAllImagesItem = new brls::ListItem("Save all images as PNG", "Saves every image in the database.");
+    exportAllImagesItem->getClickEvent()->subscribe([](brls::View* view) {
+        std::vector<MiiImage> images;
+        Result res = loadAllMiiImages(&images);
+        if(R_FAILED(res)) {
+            errorNotify(res);
+            return;
+        }
+        saveAllMiiImagesWithNotify(images);
+    });
+    imageList->addView(exportAllImagesItem);
     imageList->addView(new brls::Label(brls::LabelStyle::REGULAR, "Images in the database, newest first", false));
     // Everything from here down is image rows, rebuilt whenever an image is created.
     const size_t firstImageRow = imageList->getViewsCount();
