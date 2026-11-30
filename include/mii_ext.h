@@ -303,10 +303,17 @@ const size_t WRAPPED_STORE_DATA_SIZE = 0x90;
 
 /// Returns whether the system Mii service can be expected to have the QR wrap and unwrap commands.
 /// They were added in firmware 23.0.0 on both consoles.
-/// hosversionGet() is the real system version on both: the loader provides it, or the runtime reads
-/// it with set:sys at startup. It only reads 20.0.0 on Switch 2 as a fallback if both of those fail.
+/// The version is read from set:sys, the same call Nintendo's nn::settings::system::GetFirmwareVersion
+/// makes (command 4, 0x100-byte buffer), rather than from hosversionGet(). On Switch 2 libounce takes
+/// hosversionGet() from the loader's environment when one is provided, and that value does not
+/// necessarily match the system version. Requires setsysInitialize() to have been called.
+/// hosversionGet() is the fallback if set:sys fails.
 inline bool miiQrCommandsSupported() {
-    return hosversionAtLeast(23, 0, 0);
+    SetSysFirmwareVersion version;
+    if(R_FAILED(setsysGetFirmwareVersion(&version))) {
+        return hosversionAtLeast(23, 0, 0);
+    }
+    return MAKEHOSVERSION(version.major, version.minor, version.micro) >= MAKEHOSVERSION(23, 0, 0);
 }
 
 /// Wraps (encrypts) a StoreData into the 0x90-byte Mii QR payload.
