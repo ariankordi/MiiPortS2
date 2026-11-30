@@ -435,10 +435,19 @@ fs::path getCharInfoExportPath(const charInfo& mii) {
     const std::u16string utf16_name = mii.nickname;
     const std::string utf8_name = nicknameToUtf8(mii.nickname);
     // Compare lengths to check for special characters.
-    if(utf16_name.length() == utf8_name.length()) {
-        return cMiiFilesPath / (utf8_name + ".charinfo");
+    if(utf8_name.empty() || utf16_name.length() != utf8_name.length()) {
+        return cMiiFilesPath / (getHexStr(&mii.create_id) + ".charinfo");
     }
-    return cMiiFilesPath / (getHexStr(&mii.create_id) + ".charinfo");
+    // The nickname can come from an imported file, so it must not be able to leave
+    // cMiiFilesPath (e.g. "../x" or "a/b"). Same allowed set as getMiiImageFileName;
+    // since '.' and '/' are replaced, no component can be "." or "..".
+    std::string safe_name = utf8_name;
+    for(char& c : safe_name) {
+        if(!std::isalnum(static_cast<unsigned char>(c)) && c != ' ' && c != '-' && c != '_') {
+            c = '_';
+        }
+    }
+    return cMiiFilesPath / (safe_name + ".charinfo");
 }
 
 /**
