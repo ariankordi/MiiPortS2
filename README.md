@@ -18,11 +18,14 @@ See the [original README](https://github.com/Genwald/MiiPort/blob/0.1.2/README.m
 **TODO November 30th: Must tag/release as 0.2.0 after getting screenshots!** Post for Switch 1/2, do a final test on both.
 
 ## Screenshots
+Actually, here's some videos instead.
 
-**TODO TODO!!!!!!!! GET VIDEOS on JP SWITCH for Privacy**
-1. import/export data, qr codes, reflect in applet
-2. image mode and export
+#### Demo: Import, Export, QR
+<video controls src="https://github.com/user-attachments/assets/bc05c212-7b75-424f-a757-de3a39fd5871"></video>
+
+#### Demo: Image Export
+
+<video controls src="https://github.com/user-attachments/assets/a4271e18-3415-49f6-bf59-8cf73f3f3747"></video>
 
 ## Why isn't this upstream
-Because I don't want to be rude by submitting a vibe-coded pull reques, when I don't know the author's opinion on generative AI. 
-
+Because I don't know Genwald's stance on generative AI.
